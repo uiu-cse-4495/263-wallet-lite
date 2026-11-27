@@ -1,6 +1,6 @@
-# Wallet-Lite — Part 3 of 3: API Reference
+# Wallet-Lite — API Reference
 
-> Part 1 covers setup and assignment notes. Part 2 covers the business rules, data models, lifecycles and permissions that these endpoints implement.
+See [Getting Started](./GettingStarted.md) for setup and [Key Business Rules](./BusinessRules.md) for the main wallet rules.
 
 ## Endpoints
 
@@ -27,40 +27,19 @@ Type matching notes:
 - Text filters are case-insensitive exact matches.
 - Timestamp filters (`createdAt`, `occurredAt`, …) match the exact ISO timestamp.
 
-Failure responses for all list endpoints use the same messages as Panda-Lite: `{ "error": "sort_by must be either 'asc' or 'desc'" }`, `{ "error": "filter_value is required when filter_field is provided" }`, `{ "error": "filter_field is required when filter_value is provided" }`, `{ "error": "filter_field must be one of: <list>" }`.
+Invalid list parameters return `400` with an error describing the invalid parameter.
 
 ---
 
 ### Shared Money-Movement Rules
 
-The endpoints `POST /transactions/send`, `/cash-in`, `/cash-out`, `/merchant-payment`, `POST /transactions/:id/refund` and `POST /payment-requests/:id/accept` all run their checks in **exactly this order** and stop at the first failure. Each endpoint section lists only the checks that are specific to it; the shared failures are below.
+These checks apply to `POST /transactions/send`, `/cash-in`, `/cash-out`, `/merchant-payment`, `POST /transactions/:id/refund`, and `POST /payment-requests/:id/accept`. Validation proceeds through authentication, role, idempotency key, request body, account/counterparty, PIN, applicable limits, and balance; the first failure is returned. Each endpoint documents its specific errors.
 
-| # | Check | Status | Response |
-|---|---|---|---|
-| 1 | No/invalid token | 401 | `{ "error": "Missing token" }` |
-| 2 | Wrong role for the endpoint | 403 | endpoint-specific |
-| 3 | `Idempotency-Key` header missing | 400 | `{ "error": "Idempotency-Key header is required" }` |
-| 3 | `Idempotency-Key` not 8–64 characters | 400 | `{ "error": "Idempotency-Key must be 8 to 64 characters" }` |
-| 4 | Key reused with a different body | 409 | `{ "error": "Idempotency-Key was already used with a different request" }` |
-| 4 | Key still being processed by another request | 409 | `{ "error": "A request with this Idempotency-Key is still being processed" }` |
-| 4 | Key already used with the same body (after a `2xx`) | original | Original status and body, header `Idempotent-Replayed: true` |
-| 5 | Body validation fails | 400 | endpoint-specific |
-| 6 | Requester's account is suspended | 403 | `{ "error": "Your account is suspended" }` |
-| 7 | Counterparty not found | 404 | endpoint-specific |
-| 7 | Counterparty has the wrong role / is yourself / is suspended | 400 | endpoint-specific |
-| 8 | PIN is locked | 403 | `{ "error": "PIN is locked. Try again after <ISO timestamp>" }` |
-| 8 | PIN wrong, and it is the 3rd consecutive failure | 403 | `{ "error": "PIN is locked. Try again after <ISO timestamp>" }` |
-| 8 | PIN wrong (1st or 2nd consecutive failure) | 401 | `{ "error": "Invalid PIN", "attemptsRemaining": 2 }` (then `1`) |
-| 9 | `amount` above per-transaction limit | 400 | `{ "error": "Amount exceeds the per-transaction limit", "limit": 500000 }` |
-| 9 | Daily total would exceed limit | 400 | `{ "error": "Daily limit exceeded", "limit": 1000000, "used": 900000 }` |
-| 9 | Monthly total would exceed limit | 400 | `{ "error": "Monthly limit exceeded", "limit": 3000000, "used": 2950000 }` |
-| 10 | Recipient (customer) balance would exceed maximum | 400 | `{ "error": "Recipient wallet balance limit would be exceeded" }` |
-| 11 | Payer's balance < `amount + fee` (or the debit the endpoint needs) | 400 | `{ "error": "Insufficient balance" }` |
-
-> **Notes**
-> - Checks 9 (limits) apply only to `send`, `cash-out` and `merchant-payment` (and an accepted payment request that becomes one). Check 10 applies only to `send` and `cash-in`.
-> - A wrong PIN is checked **after** counterparty checks and **before** limits, so a wrong PIN never reveals limit information.
-> - Everything after check 11 runs in one atomic step. On success the response is `201` with the Transaction object (including `ledgerEntries`) and a `_lab` field.
+- A missing or invalid token returns `401`; an incorrect role returns `403`.
+- Idempotency keys must be 8–64 characters. Reusing a key with a different request or while the first request is processing returns `409`; a successful replay returns the original response with `Idempotent-Replayed: true`.
+- Suspended accounts, invalid counterparties, locked or incorrect PINs, exceeded limits, and insufficient balances are rejected.
+- Limits apply to sends, cash-outs, and merchant payments. Recipient balance limits apply to sends and cash-ins.
+- Successful requests return `201` with the transaction, including `ledgerEntries`, and a `_lab` field.
 
 ---
 
